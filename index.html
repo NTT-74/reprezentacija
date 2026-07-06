@@ -225,20 +225,30 @@ async function openScanner(){
     setStatus('Živa kamera traži siguran kontekst — otključaj Chrome flegom (vidi „Skener ne radi?") ili slikaj QR.','err');
     $('#qrFile').click(); return;
   }
-  try{ scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}}); }
-  catch(e){ setStatus('Nema pristup kameri: '+e.message,'err'); return; }
+  try{ scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}}); }
+  catch(e){ try{ scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}}); }catch(e2){ setStatus('Nema pristup kameri: '+e2.message,'err'); return; } }
   const v=$('#scanVideo'); v.srcObject=scanStream; await v.play();
   $('#scanner').style.display='flex';
+  // kontinualni fokus ako ga uređaj podržava
+  try{ const tr=scanStream.getVideoTracks()[0]; const caps=tr.getCapabilities?tr.getCapabilities():{}; if(caps.focusMode&&caps.focusMode.includes('continuous')) await tr.applyConstraints({advanced:[{focusMode:'continuous'}]}); }catch(e){}
   detector=null;
   if('BarcodeDetector' in window){ try{ detector=new BarcodeDetector({formats:['qr_code']}); }catch(e){} }
+  const c=$('#scanCanvas'), ctx=c.getContext('2d',{willReadFrequently:true});
   const tick=async()=>{
     if(!scanStream) return;
     let data=null;
     try{
-      if(detector){ const cs=await detector.detect(v); if(cs&&cs.length)data=cs[0].rawValue; }
-      else{ const c=$('#scanCanvas'),w=v.videoWidth,h=v.videoHeight;
-        if(w&&h){ c.width=w;c.height=h; const x=c.getContext('2d'); x.drawImage(v,0,0,w,h);
-          const im=x.getImageData(0,0,w,h); const r=jsQR(im.data,w,h); if(r&&r.data)data=r.data; } }
+      const vw=v.videoWidth, vh=v.videoHeight;
+      if(vw&&vh){
+        // centralni deo (gde je i reticle) — QR popunjava veći deo → mnogo bolja detekcija
+        const side=Math.floor(Math.min(vw,vh)*0.8);
+        const sx=Math.floor((vw-side)/2), sy=Math.floor((vh-side)/2);
+        c.width=side; c.height=side;
+        ctx.drawImage(v, sx,sy,side,side, 0,0,side,side);
+        if(detector){ const cs=await detector.detect(c); if(cs&&cs.length)data=cs[0].rawValue; }
+        if(!data){ const im=ctx.getImageData(0,0,side,side); const r=jsQR(im.data,side,side,{inversionAttempts:'attemptBoth'}); if(r&&r.data)data=r.data; }
+        if(!data && detector){ const cs2=await detector.detect(v); if(cs2&&cs2.length)data=cs2[0].rawValue; }
+      }
     }catch(e){}
     if(data && data.indexOf('suf.purs.gov.rs')>=0){ if(navigator.vibrate)navigator.vibrate(60); closeScanner(); pullFromUrl(data); return; }
     scanRAF=requestAnimationFrame(tick);
@@ -352,7 +362,7 @@ function addUcesnik(ime='',firma=''){
 $('#addUcesnik').onclick=()=>addUcesnik();
 function getUcesnici(){ return [...document.querySelectorAll('#ucesnici .ucesnik')].map(r=>{const i=r.querySelectorAll('input');return {ime:i[0].value.trim(),firma:i[1].value.trim()};}).filter(u=>u.ime||u.firma); }
 
-function collect(){ return { restoran:$('#restoran').value.trim(),pibProdavca:$('#pibProdavca').value.trim(),brojRacuna:$('#brojRacuna').value.trim(),datum:$('#datum').value,iznos:parseAmount($('#iznos').value),povod:$('#povod').value.trim(),ucesnici:getUcesnici(),stavke:(parsed&&parsed.items)||[] }; }
+function collect(){ return { restoran:$('#restoran').value.trim(),pibProdavca:$('#pibProdavca').value.trim(),brojRacuna:$('#brojRacuna').value.trim(),datum:$('#datum').value,iznos:parseAmount($('#iznos').value),povod:$('#povod').value.trim(),ucesnici:getUcesnici(),stavke:(parsed&&parsed.items)||[],journal:(parsed&&parsed.journal)||null }; }
 
 /* ---------- PDF ---------- */
 function buildPDF(data){
@@ -378,7 +388,15 @@ function buildPDF(data){
   F('normal',9);doc.setTextColor(110);const t=new Date();const p=n=>String(n).padStart(2,'0');
   doc.text('Datum izveštaja: '+p(t.getDate())+'.'+p(t.getMonth()+1)+'.'+t.getFullYear()+'.',L,y);
   doc.setDrawColor(150);doc.line(R-60,y,R,y);doc.text('Darko Gajić',R-60,y+5);doc.setTextColor(20);
-  if(receiptPhoto){ doc.addPage();F('bold',10);doc.text('PRILOG: FISKALNI RAČUN',L,20);
+  // CEO fiskalni račun (verbatim tekst sa Poreske)
+  if(data.journal){
+    doc.addPage(); let jy=18; F('bold',11); doc.setTextColor(20); doc.text('FISKALNI RAČUN',L,jy); jy+=7;
+    doc.setFont('DejaVuSans','normal'); doc.setFontSize(7.5);
+    const jl=data.journal.replace(/\r/g,'').split('\n');
+    for(const raw of jl){ const wrapped=doc.splitTextToSize(raw===''?' ':raw, W);
+      for(const wln of wrapped){ if(jy>288){doc.addPage();jy=18;} doc.text(wln,L,jy); jy+=3.5; } }
+  }
+  if(receiptPhoto){ doc.addPage();F('bold',10);doc.text('PRILOG: SLIKA RAČUNA',L,20);
     try{const pr=doc.getImageProperties(receiptPhoto);let w=W,h=pr.height*(w/pr.width);if(h>240){h=240;w=pr.width*(h/pr.height);}doc.addImage(receiptPhoto,'JPEG',L,26,w,h);}catch(e){} }
   return doc;
 }

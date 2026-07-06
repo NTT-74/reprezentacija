@@ -1,5 +1,5 @@
 // Reprezentacija - service worker (offline app shell)
-const CACHE = 'repr-v1';
+const CACHE = 'repr-v2';
 const ASSETS = [
   './', 'index.html', 'manifest.json',
   'jsQR.js', 'jspdf.umd.min.js', 'font.js',
