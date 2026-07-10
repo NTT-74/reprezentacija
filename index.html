@@ -75,7 +75,8 @@
   .scanner .reticle::after{content:"";position:absolute;left:8%;right:8%;top:50%;height:2px;background:var(--green);box-shadow:0 0 10px var(--green);animation:scanline 1.6s ease-in-out infinite}
   @keyframes scanline{0%{top:12%}50%{top:88%}100%{top:12%}}
   .scanner .hint{position:absolute;z-index:2;top:calc(env(safe-area-inset-top) + 24px);color:#fff;font-size:14px;background:rgba(0,0,0,.5);padding:8px 14px;border-radius:999px}
-  .scanner .close{position:absolute;z-index:2;bottom:calc(env(safe-area-inset-bottom) + 28px);width:auto;padding:13px 28px}
+  .scanner .scanbtns{position:absolute;z-index:2;bottom:calc(env(safe-area-inset-bottom) + 22px);left:0;right:0;display:flex;gap:10px;justify-content:center;padding:0 16px}
+  .scanner .scanbtns .btn{width:auto;padding:12px 18px}
   @media (prefers-reduced-motion:reduce){.scanner .reticle::after{animation:none;top:50%}}
 </style>
 </head>
@@ -152,11 +153,18 @@
   </section>
 
   <section class="card">
+    <h2>5 · Slanje</h2>
+    <p class="hint">Šalje se iz tvog Outlooka na <b>knjigovodstvo@pccentar.com</b>.</p>
+    <button class="btn ghost" type="button" id="msBtn">Poveži Outlook</button>
+    <div class="status" id="msStatus" style="margin-top:8px"></div>
+  </section>
+
+  <section class="card">
     <h2>Istorija</h2>
     <div class="hist" id="hist"></div>
   </section>
 
-  <p class="small" style="text-align:center;margin:6px 0 0"><a class="link" id="cfgLink">Podešavanje (Worker URL)</a></p>
+  <p class="small" style="text-align:center;margin:6px 0 0"><a class="link" id="cfgLink">Podešavanje (Worker URL)</a> · <a class="link" id="msCfgLink">Microsoft nalog</a></p>
 </main>
 
 <div class="footer-actions"><div class="inner">
@@ -169,7 +177,11 @@
   <video id="scanVideo" playsinline muted></video>
   <div class="reticle"></div>
   <div class="hint">Usmeri kameru na QR kod sa računa</div>
-  <button class="btn ghost close" type="button" id="scanClose">Otkaži</button>
+  <div class="scanbtns">
+    <button class="btn primary" type="button" id="scanShot">Uslikaj QR</button>
+    <button class="btn ghost" type="button" id="scanTorch">Lampa</button>
+    <button class="btn ghost" type="button" id="scanClose">Otkaži</button>
+  </div>
   <canvas id="scanCanvas" hidden></canvas>
 </div>
 
@@ -182,9 +194,16 @@ const $ = s => document.querySelector(s);
 // >>> Zalepi svoj Cloudflare Worker URL ovde (ili ga podesi u aplikaciji: „Podešavanje"):
 const WORKER_URL = "";
 const HIST_KEY='repr_history_v1', CFG_KEY='repr_worker';
+// Microsoft Graph (slanje iz Outlooka). Postavi u aplikaciji: „Microsoft nalog".
+const MS_CLIENT_KEY='repr_ms_client', MS_TENANT_KEY='repr_ms_tenant';
+const MS_RECIPIENT='knjigovodstvo@pccentar.com';
+let msal=null, msAccount=null, _msLoaded=false;
 let receiptPhoto=null, parsed=null;
-let scanStream=null, scanRAF=null, detector=null;
+let scanStream=null, scanRAF=null, detector=null, scanTrack=null, torchOn=false;
 let _tessLoaded=false;
+
+function msClient(){ return (localStorage.getItem(MS_CLIENT_KEY)||'').trim(); }
+function msTenant(){ return (localStorage.getItem(MS_TENANT_KEY)||'').trim() || 'organizations'; }
 
 function proxy(){ return (localStorage.getItem(CFG_KEY) || WORKER_URL || '').replace(/\/+$/,''); }
 function fmtAmount(n){ if(n===''||n==null||isNaN(n))return ''; return Number(n).toLocaleString('sr-RS',{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -229,8 +248,10 @@ async function openScanner(){
   catch(e){ try{ scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}}); }catch(e2){ setStatus('Nema pristup kameri: '+e2.message,'err'); return; } }
   const v=$('#scanVideo'); v.srcObject=scanStream; await v.play();
   $('#scanner').style.display='flex';
+  scanTrack=scanStream.getVideoTracks()[0]; torchOn=false;
   // kontinualni fokus ako ga uređaj podržava
-  try{ const tr=scanStream.getVideoTracks()[0]; const caps=tr.getCapabilities?tr.getCapabilities():{}; if(caps.focusMode&&caps.focusMode.includes('continuous')) await tr.applyConstraints({advanced:[{focusMode:'continuous'}]}); }catch(e){}
+  try{ const caps=scanTrack.getCapabilities?scanTrack.getCapabilities():{}; if(caps.focusMode&&caps.focusMode.includes('continuous')) await scanTrack.applyConstraints({advanced:[{focusMode:'continuous'}]});
+       $('#scanTorch').style.display = (caps.torch? '' : 'none'); }catch(e){}
   detector=null;
   if('BarcodeDetector' in window){ try{ detector=new BarcodeDetector({formats:['qr_code']}); }catch(e){} }
   const c=$('#scanCanvas'), ctx=c.getContext('2d',{willReadFrequently:true});
@@ -257,7 +278,31 @@ async function openScanner(){
 }
 function closeScanner(){ if(scanRAF)cancelAnimationFrame(scanRAF); scanRAF=null;
   if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null;}
-  $('#scanVideo').srcObject=null; $('#scanner').style.display='none'; }
+  scanTrack=null; torchOn=false; $('#scanVideo').srcObject=null; $('#scanner').style.display='none'; }
+
+/* lampa (torch) */
+$('#scanTorch').onclick=async()=>{
+  if(!scanTrack) return;
+  try{ torchOn=!torchOn; await scanTrack.applyConstraints({advanced:[{torch:torchOn}]}); $('#scanTorch').textContent=torchOn?'Lampa ✓':'Lampa'; }catch(e){}
+};
+/* Uslikaj QR — puna rezolucija senzora, pa dekodiraj (pomaže za teške QR-ove) */
+$('#scanShot').onclick=async()=>{
+  const v=$('#scanVideo');
+  try{
+    let blob=null;
+    if('ImageCapture' in window && scanTrack){
+      try{ const ic=new ImageCapture(scanTrack); blob=await ic.takePhoto(); }catch(e){}
+    }
+    if(!blob){ // fallback: frejm u punoj rezoluciji videa
+      const c=document.createElement('canvas'); c.width=v.videoWidth; c.height=v.videoHeight;
+      c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+      blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.95));
+    }
+    const url=await decodeImageFile(blob);
+    if(url && url.indexOf('suf.purs.gov.rs')>=0){ if(navigator.vibrate)navigator.vibrate(60); closeScanner(); pullFromUrl(url); }
+    else { const h=$('#scanner').querySelector('.hint'); if(h) h.textContent='QR nije pročitan — primakni bliže i probaj opet'; }
+  }catch(e){}
+};
 
 /* fallback: slika QR-a iz galerije/kamere */
 $('#qrFile').addEventListener('change', async e=>{
@@ -408,12 +453,78 @@ $('#makeBtn').onclick=async()=>{
   const doc=buildPDF(data);
   const fname='Reprezentacija_'+(data.datum?data.datum.slice(0,10):'')+'_'+(data.restoran||'racun').replace(/[^\wČĆŽŠĐčćžšđ]+/g,'_').slice(0,24)+'.pdf';
   saveHistory(data);
+  // Outlook povezan? -> pošalji direktno na knjigovodstvo
+  let sent=false;
+  if(msClient()){
+    try{ await msInit(); }catch(e){}
+    if(msAccount){ const b64=doc.output('datauristring').split(',')[1]; sent=await sendViaGraph(data,fname,b64); }
+  }
+  if(sent) return;
+  // fallback: deljenje / preuzimanje
   const blob=doc.output('blob'); const file=new File([blob],fname,{type:'application/pdf'});
   if(navigator.canShare&&navigator.canShare({files:[file]})){
     try{ await navigator.share({files:[file],title:'Izveštaj reprezentacije',text:'Reprezentacija — '+(data.restoran||'')+' '+fmtAmount(data.iznos)+' RSD'}); return; }
     catch(e){ if(e.name==='AbortError')return; }
   }
   const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
+};
+
+/* ---------- Microsoft Graph (slanje iz Outlooka) ---------- */
+function setMsStatus(m,c){ const e=$('#msStatus'); if(e){e.textContent=m||''; e.className='status '+(c||'');} }
+function ensureMsal(){ return new Promise((res,rej)=>{ if(_msLoaded&&window.msal)return res();
+  const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/@azure/msal-browser@3/lib/msal-browser.min.js';
+  s.onload=()=>{_msLoaded=true;res();}; s.onerror=()=>rej(new Error('Ne mogu da učitam Microsoft biblioteku')); document.head.appendChild(s); }); }
+async function msInit(){
+  if(!msClient()) throw new Error('Nije podešen Microsoft Client ID (dole „Microsoft nalog").');
+  await ensureMsal();
+  if(!msal){
+    msal=new window.msal.PublicClientApplication({
+      auth:{ clientId: msClient(), authority:'https://login.microsoftonline.com/'+msTenant(), redirectUri: location.origin+location.pathname },
+      cache:{ cacheLocation:'localStorage' } });
+    await msal.initialize();
+    const a=msal.getAllAccounts(); if(a.length){ msAccount=a[0]; msal.setActiveAccount(msAccount); }
+  }
+  return msal;
+}
+async function msConnect(){
+  try{ await msInit(); const r=await msal.loginPopup({scopes:['Mail.Send','User.Read']});
+    msAccount=r.account; msal.setActiveAccount(msAccount); updateMsStatus(); }
+  catch(e){ setMsStatus('Povezivanje nije uspelo: '+(e.message||e),'err'); }
+}
+async function msToken(){
+  await msInit(); if(!msAccount){ const a=msal.getAllAccounts(); if(a.length)msAccount=a[0]; }
+  if(!msAccount) throw new Error('Outlook nije povezan');
+  const req={scopes:['Mail.Send'], account:msAccount};
+  try{ return (await msal.acquireTokenSilent(req)).accessToken; }
+  catch(e){ return (await msal.acquireTokenPopup(req)).accessToken; }
+}
+async function sendViaGraph(data,fname,b64){
+  try{
+    setStatus('Šaljem knjigovodstvu…','work');
+    const token=await msToken();
+    const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    const body=`Izveštaj o reprezentaciji.<br>Ugostitelj: ${esc(data.restoran)}<br>Iznos: ${fmtAmount(data.iznos)} RSD<br>Datum: ${fmtDateHuman(data.datum)||'-'}<br>Povod: ${esc(data.povod)}`;
+    const msg={ message:{ subject:'Reprezentacija — '+(data.restoran||'')+' '+fmtAmount(data.iznos)+' RSD',
+      body:{contentType:'HTML',content:body},
+      toRecipients:[{emailAddress:{address:MS_RECIPIENT}}],
+      attachments:[{'@odata.type':'#microsoft.graph.fileAttachment',name:fname,contentType:'application/pdf',contentBytes:b64}] },
+      saveToSentItems:true };
+    const r=await fetch('https://graph.microsoft.com/v1.0/me/sendMail',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(msg)});
+    if(r.status===202){ setStatus('Poslato knjigovodstvu ✓ ('+MS_RECIPIENT+')','ok'); return true; }
+    setStatus('Slanje nije uspelo (HTTP '+r.status+') — delim umesto toga.','err'); return false;
+  }catch(e){ setStatus('Slanje nije uspelo: '+(e.message||e)+' — delim umesto toga.','err'); return false; }
+}
+async function updateMsStatus(){
+  if(!msClient()){ setMsStatus('Podesi Microsoft nalog (link dole) da bi slao iz Outlooka.','work'); $('#msBtn').textContent='Poveži Outlook'; return; }
+  try{ await msInit(); }catch(e){ setMsStatus(e.message,'err'); return; }
+  if(msAccount){ setMsStatus('Povezano: '+(msAccount.username||''),'ok'); $('#msBtn').textContent='Ponovo poveži'; }
+  else { setMsStatus('Nije povezano — klikni „Poveži Outlook".','work'); $('#msBtn').textContent='Poveži Outlook'; }
+}
+$('#msBtn').onclick=msConnect;
+$('#msCfgLink').onclick=()=>{
+  const cid=prompt('Microsoft Application (client) ID (iz Azure app registracije):', msClient()); if(cid===null)return; localStorage.setItem(MS_CLIENT_KEY,cid.trim());
+  const tid=prompt('Directory (tenant) ID (ili ostavi „organizations"):', localStorage.getItem(MS_TENANT_KEY)||'organizations'); if(tid!==null)localStorage.setItem(MS_TENANT_KEY,(tid.trim()||'organizations'));
+  msal=null; msAccount=null; updateMsStatus();
 };
 
 /* ---------- istorija ---------- */
@@ -435,7 +546,7 @@ $('#resetBtn').onclick=()=>{resetForm();window.scrollTo({top:0,behavior:'smooth'
 
 $('#cfgLink').onclick=()=>{ const v=prompt('Cloudflare Worker URL (SUF proxy):\nnpr. https://reprezentacija.tvoj-nalog.workers.dev',proxy()); if(v!==null){localStorage.setItem(CFG_KEY,v.trim());setStatus('Worker podešen ✓','ok');} };
 
-addUcesnik(); renderHistory();
+addUcesnik(); renderHistory(); updateMsStatus();
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
 </script>
 </body>
