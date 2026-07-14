@@ -427,8 +427,6 @@ function buildPDF(data){
   F('bold',10);doc.text('UČESNICI',L,y);y+=6;F('normal',11);
   if(data.ucesnici.length){ data.ucesnici.forEach(u=>{const t='• '+[u.ime,u.firma].filter(Boolean).join(' — ');doc.splitTextToSize(t,W).forEach(x=>{doc.text(x,L,y);y+=6;});}); }
   else{ doc.setTextColor(110);doc.text('—',L,y);y+=6;doc.setTextColor(20); } y+=2;
-  if(data.stavke&&data.stavke.length){ line();F('bold',10);doc.text('STAVKE RAČUNA',L,y);y+=6;F('normal',9);
-    data.stavke.forEach(it=>{ if(y>270){doc.addPage();y=22;} const left=((it.quantity!=null?it.quantity+'× ':'')+(it.name||'')); doc.text(doc.splitTextToSize(left,W-30)[0],L,y); doc.text(fmtAmount(it.total_price),R,y,{align:'right'}); y+=5; }); y+=3; }
   if(y<250)y=255; else{doc.addPage();y=40;}
   F('normal',9);doc.setTextColor(110);const t=new Date();const p=n=>String(n).padStart(2,'0');
   doc.text('Datum izveštaja: '+p(t.getDate())+'.'+p(t.getMonth()+1)+'.'+t.getFullYear()+'.',L,y);
