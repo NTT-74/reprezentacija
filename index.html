@@ -141,7 +141,7 @@
     <h2>3 · Sastanak</h2>
     <p class="hint">Jedino ovo kucaš.</p>
     <label class="req">Povod / poslovni razlog</label>
-    <textarea id="povod" placeholder="npr. Poslovni ručak — pregovori o uslovima saradnje"></textarea>
+    <textarea id="povod" placeholder="npr. Poslovni ručak — pregovori o uslovima saradnje">Unapređenje saradnje, pregovori o aneksu ugovora.</textarea>
     <label>Učesnici (ime i firma)</label>
     <div id="ucesnici"></div>
     <button class="addbtn" type="button" id="addUcesnik">+ Dodaj učesnika</button>
@@ -540,7 +540,8 @@ function loadHistory(id){ let h=[];try{h=JSON.parse(localStorage.getItem(HIST_KE
   (r.ucesnici||[]).forEach(u=>addUcesnik(u.ime,u.firma)); setStatus('Učitano iz istorije (bez slike priloga).','work'); window.scrollTo({top:0,behavior:'smooth'}); }
 
 function resetForm(){ parsed=null;receiptPhoto=null;
-  ['restoran','pibProdavca','brojRacuna','datum','iznos','povod','qrUrl'].forEach(id=>$('#'+id).value='');
+  ['restoran','pibProdavca','brojRacuna','datum','iznos','qrUrl'].forEach(id=>$('#'+id).value='');
+  $('#povod').value='Unapređenje saradnje, pregovori o aneksu ugovora.';
   $('#ucesnici').innerHTML='';addUcesnik(); $('#receipt').style.display='none';$('#thumb').style.display='none';$('#stavkeWrap').style.display='none';$('#povod').style.borderColor='';setStatus('',''); }
 $('#resetBtn').onclick=()=>{resetForm();window.scrollTo({top:0,behavior:'smooth'});};
 
