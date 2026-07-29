@@ -78,6 +78,11 @@
   .scanner .scanbtns{position:absolute;z-index:2;bottom:calc(env(safe-area-inset-bottom) + 22px);left:0;right:0;display:flex;gap:10px;justify-content:center;padding:0 16px}
   .scanner .scanbtns .btn{width:auto;padding:12px 18px}
   @media (prefers-reduced-motion:reduce){.scanner .reticle::after{animation:none;top:50%}}
+  #pdfPreview{position:fixed;inset:0;z-index:60;background:#20242c;display:none;flex-direction:column}
+  #pdfPreview .pdfbar{padding:calc(env(safe-area-inset-top) + 12px) 14px 10px;color:#fff;font-size:13px;line-height:1.4}
+  #pdfPreview iframe{flex:1;width:100%;border:0;background:#fff}
+  #pdfPreview .pdfbtns{display:flex;gap:10px;padding:12px 14px calc(env(safe-area-inset-bottom) + 14px);background:#20242c}
+  #pdfPreview .pdfbtns .btn{flex:1;padding:13px 10px}
 </style>
 </head>
 <body>
@@ -149,7 +154,7 @@
 
   <section class="card">
     <h2>4 · Obveznik</h2>
-    <div class="obveznik"><b>PC CENTAR DOO BEOGRAD</b><br>PIB kupca: <b>100297758</b><br>Izveštaj sastavio: <b>Darko Gajić</b></div>
+    <div class="obveznik"><b>PC CENTAR DOO BEOGRAD</b><br>PIB kupca: <b>100297758</b><br>Izveštaj sastavio: <b id="potpisLabel">—</b> <a class="link" id="potpisEdit" style="font-size:12px">izmeni</a></div>
   </section>
 
   <section class="card">
@@ -164,12 +169,12 @@
     <div class="hist" id="hist"></div>
   </section>
 
-  <p class="small" style="text-align:center;margin:6px 0 0"><a class="link" id="cfgLink">Podešavanje (Worker URL)</a> · <a class="link" id="msCfgLink">Microsoft nalog</a></p>
+  <p class="small" style="text-align:center;margin:6px 0 0"><a class="link" id="cfgLink">Podešavanje (Worker URL)</a> · <a class="link" id="msCfgLink">Microsoft nalog</a> · <a class="link" id="updLink">Proveri ažuriranje</a></p>
 </main>
 
 <div class="footer-actions"><div class="inner">
   <button class="btn ghost" type="button" id="resetBtn">Novi</button>
-  <button class="btn primary" type="button" id="makeBtn">Napravi PDF i pošalji</button>
+  <button class="btn primary" type="button" id="makeBtn">Napravi PDF i pregledaj</button>
 </div></div>
 
 <!-- živi skener -->
@@ -185,25 +190,40 @@
   <canvas id="scanCanvas" hidden></canvas>
 </div>
 
+<!-- pregled PDF-a pre slanja -->
+<div id="pdfPreview">
+  <div class="pdfbar" id="pdfInfo"></div>
+  <iframe id="pdfFrame" title="Pregled PDF-a"></iframe>
+  <div class="pdfbtns">
+    <button class="btn ghost" type="button" id="pdfBackBtn">Nazad</button>
+    <button class="btn ghost" type="button" id="pdfOpenBtn">Otvori</button>
+    <button class="btn primary" type="button" id="pdfSendBtn">Pošalji</button>
+  </div>
+</div>
+
 <script src="jsQR.js"></script>
 <script src="jspdf.umd.min.js"></script>
 <script src="font.js"></script>
 <script>
 const { jsPDF } = window.jspdf;
 const $ = s => document.querySelector(s);
-// >>> Zalepi svoj Cloudflare Worker URL ovde (ili ga podesi u aplikaciji: „Podešavanje"):
-const WORKER_URL = "";
+// ===== ZAJEDNIČKA PODEŠAVANJA (isto za sve kolege) =====
+const WORKER_URL = "https://reprezentacija.pccentar.workers.dev";
+// >>> Za kolege: nalepi ovde Client/Tenant ID iz Azure app-a (Overview), pa niko ne mora ručno da ih unosi:
+const MS_CLIENT_DEFAULT = "";              // Application (client) ID
+const MS_TENANT_DEFAULT = "organizations"; // Directory (tenant) ID (ili "organizations")
+// =======================================================
 const HIST_KEY='repr_history_v1', CFG_KEY='repr_worker';
-// Microsoft Graph (slanje iz Outlooka). Postavi u aplikaciji: „Microsoft nalog".
-const MS_CLIENT_KEY='repr_ms_client', MS_TENANT_KEY='repr_ms_tenant';
+const MS_CLIENT_KEY='repr_ms_client', MS_TENANT_KEY='repr_ms_tenant', POTPIS_KEY='repr_potpis';
 const MS_RECIPIENT='knjigovodstvo@pccentar.com';
 let msal=null, msAccount=null, _msLoaded=false;
 let receiptPhoto=null, parsed=null;
 let scanStream=null, scanRAF=null, detector=null, scanTrack=null, torchOn=false;
 let _tessLoaded=false;
 
-function msClient(){ return (localStorage.getItem(MS_CLIENT_KEY)||'').trim(); }
-function msTenant(){ return (localStorage.getItem(MS_TENANT_KEY)||'').trim() || 'organizations'; }
+function msClient(){ return (localStorage.getItem(MS_CLIENT_KEY)||MS_CLIENT_DEFAULT||'').trim(); }
+function msTenant(){ return (localStorage.getItem(MS_TENANT_KEY)||'').trim() || MS_TENANT_DEFAULT || 'organizations'; }
+function potpis(){ return (localStorage.getItem(POTPIS_KEY) || (msAccount&&(msAccount.name||msAccount.username)) || '').trim(); }
 
 function proxy(){ return (localStorage.getItem(CFG_KEY) || WORKER_URL || '').replace(/\/+$/,''); }
 function fmtAmount(n){ if(n===''||n==null||isNaN(n))return ''; return Number(n).toLocaleString('sr-RS',{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -430,7 +450,7 @@ function buildPDF(data){
   if(y<250)y=255; else{doc.addPage();y=40;}
   F('normal',9);doc.setTextColor(110);const t=new Date();const p=n=>String(n).padStart(2,'0');
   doc.text('Datum izveštaja: '+p(t.getDate())+'.'+p(t.getMonth()+1)+'.'+t.getFullYear()+'.',L,y);
-  doc.setDrawColor(150);doc.line(R-60,y,R,y);doc.text('Darko Gajić',R-60,y+5);doc.setTextColor(20);
+  doc.setDrawColor(150);doc.line(R-60,y,R,y);doc.text(potpis()||'',R-60,y+5);doc.setTextColor(20);
   // CEO fiskalni račun (verbatim tekst sa Poreske)
   if(data.journal){
     doc.addPage(); let jy=18; F('bold',11); doc.setTextColor(20); doc.text('FISKALNI RAČUN',L,jy); jy+=7;
@@ -444,27 +464,42 @@ function buildPDF(data){
   return doc;
 }
 
-$('#makeBtn').onclick=async()=>{
+let pendingSend=null, pdfBlobUrl=null;
+$('#makeBtn').onclick=()=>{
   const data=collect();
   if(!data.iznos){ setStatus('Fali iznos — skeniraj/slikaj račun ili unesi ručno.','err'); window.scrollTo(0,0); return; }
   if(!data.povod){ $('#povod').focus(); $('#povod').style.borderColor='#B42318'; return; }
   const doc=buildPDF(data);
   const fname='Reprezentacija_'+(data.datum?data.datum.slice(0,10):'')+'_'+(data.restoran||'racun').replace(/[^\wČĆŽŠĐčćžšđ]+/g,'_').slice(0,24)+'.pdf';
+  const blob=doc.output('blob');
+  const b64=doc.output('datauristring').split(',')[1];
+  const pages=doc.getNumberOfPages();
+  const hasReceipt=!!(data.journal||receiptPhoto);
+  pendingSend={data,fname,blob,b64};
+  if(pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+  pdfBlobUrl=URL.createObjectURL(blob);
+  $('#pdfFrame').src=pdfBlobUrl;
+  $('#pdfInfo').innerHTML=`Strane: <b>${pages}</b> &nbsp;·&nbsp; Fiskalni račun: `+
+    (hasReceipt?'<b style="color:#7ee2b8">DA ✓</b>':'<b style="color:#ff9a8a">NE — vrati se i skeniraj/slikaj račun</b>');
+  $('#pdfSendBtn').textContent = msClient() ? 'Pošalji knjigovodstvu' : 'Pošalji / Podeli';
+  $('#pdfPreview').style.display='flex';
+};
+function closePreview(){ $('#pdfPreview').style.display='none'; $('#pdfFrame').src='about:blank'; if(pdfBlobUrl){URL.revokeObjectURL(pdfBlobUrl);pdfBlobUrl=null;} }
+$('#pdfBackBtn').onclick=closePreview;
+$('#pdfOpenBtn').onclick=()=>{ if(pendingSend){ const u=URL.createObjectURL(pendingSend.blob); window.open(u,'_blank'); } };
+$('#pdfSendBtn').onclick=async()=>{
+  if(!pendingSend) return;
+  const {data,fname,blob,b64}=pendingSend;
   saveHistory(data);
-  // Outlook povezan? -> pošalji direktno na knjigovodstvo
   let sent=false;
-  if(msClient()){
-    try{ await msInit(); }catch(e){}
-    if(msAccount){ const b64=doc.output('datauristring').split(',')[1]; sent=await sendViaGraph(data,fname,b64); }
-  }
-  if(sent) return;
-  // fallback: deljenje / preuzimanje
-  const blob=doc.output('blob'); const file=new File([blob],fname,{type:'application/pdf'});
+  if(msClient()){ try{ await msInit(); }catch(e){} if(msAccount){ sent=await sendViaGraph(data,fname,b64); } }
+  if(sent){ closePreview(); return; }
+  const file=new File([blob],fname,{type:'application/pdf'});
   if(navigator.canShare&&navigator.canShare({files:[file]})){
-    try{ await navigator.share({files:[file],title:'Izveštaj reprezentacije',text:'Reprezentacija — '+(data.restoran||'')+' '+fmtAmount(data.iznos)+' RSD'}); return; }
+    try{ await navigator.share({files:[file],title:'Izveštaj reprezentacije',text:'Reprezentacija — '+(data.restoran||'')+' '+fmtAmount(data.iznos)+' RSD'}); closePreview(); return; }
     catch(e){ if(e.name==='AbortError')return; }
   }
-  const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u);
+  const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=fname;a.click();URL.revokeObjectURL(u); closePreview();
 };
 
 /* ---------- Microsoft Graph (slanje iz Outlooka) ---------- */
@@ -486,7 +521,9 @@ async function msInit(){
 }
 async function msConnect(){
   try{ await msInit(); const r=await msal.loginPopup({scopes:['Mail.Send','User.Read']});
-    msAccount=r.account; msal.setActiveAccount(msAccount); updateMsStatus(); }
+    msAccount=r.account; msal.setActiveAccount(msAccount);
+    if(!localStorage.getItem(POTPIS_KEY) && msAccount && (msAccount.name||msAccount.username)) localStorage.setItem(POTPIS_KEY, msAccount.name||msAccount.username);
+    updateMsStatus(); updatePotpisLabel(); }
   catch(e){ setMsStatus('Povezivanje nije uspelo: '+(e.message||e),'err'); }
 }
 async function msToken(){
@@ -524,6 +561,16 @@ $('#msCfgLink').onclick=()=>{
   const tid=prompt('Directory (tenant) ID (ili ostavi „organizations"):', localStorage.getItem(MS_TENANT_KEY)||'organizations'); if(tid!==null)localStorage.setItem(MS_TENANT_KEY,(tid.trim()||'organizations'));
   msal=null; msAccount=null; updateMsStatus();
 };
+/* potpis (ime i prezime na izveštaju) */
+function updatePotpisLabel(){ const e=$('#potpisLabel'); if(e) e.textContent = potpis()||'—'; }
+$('#potpisEdit').onclick=()=>{ const v=prompt('Ime i prezime (potpis na izveštaju):', potpis()); if(v!==null){ localStorage.setItem(POTPIS_KEY, v.trim()); updatePotpisLabel(); } };
+/* proveri ažuriranje — povuče najnoviju verziju bez brisanja podešavanja */
+$('#updLink').onclick=async()=>{
+  setStatus('Osvežavam na najnoviju verziju…','work');
+  try{ if('caches' in window){ const ks=await caches.keys(); await Promise.all(ks.map(k=>caches.delete(k))); }
+       if('serviceWorker' in navigator){ const rs=await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r=>r.update())); } }catch(e){}
+  setTimeout(()=>location.reload(true), 400);
+};
 
 /* ---------- istorija ---------- */
 function saveHistory(d){ let h=[];try{h=JSON.parse(localStorage.getItem(HIST_KEY))||[]}catch(e){}
@@ -545,7 +592,7 @@ $('#resetBtn').onclick=()=>{resetForm();window.scrollTo({top:0,behavior:'smooth'
 
 $('#cfgLink').onclick=()=>{ const v=prompt('Cloudflare Worker URL (SUF proxy):\nnpr. https://reprezentacija.tvoj-nalog.workers.dev',proxy()); if(v!==null){localStorage.setItem(CFG_KEY,v.trim());setStatus('Worker podešen ✓','ok');} };
 
-addUcesnik(); renderHistory(); updateMsStatus();
+addUcesnik(); renderHistory(); updateMsStatus(); updatePotpisLabel();
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
 </script>
 </body>
