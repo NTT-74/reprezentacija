@@ -81,6 +81,8 @@
   #pdfPreview{position:fixed;inset:0;z-index:60;background:#20242c;display:none;flex-direction:column}
   #pdfPreview .pdfbar{padding:calc(env(safe-area-inset-top) + 12px) 14px 10px;color:#fff;font-size:13px;line-height:1.4}
   #pdfPreview iframe{flex:1;width:100%;border:0;background:#fff}
+  #pdfPreview .pdfbody{flex:1;display:flex;align-items:center;justify-content:center;padding:24px;background:#20242c}
+  #pdfPreview .pdfhint{color:#c7cdd6;font-size:15px;line-height:1.6;text-align:center;max-width:340px}
   #pdfPreview .pdfbtns{display:flex;gap:10px;padding:12px 14px calc(env(safe-area-inset-bottom) + 14px);background:#20242c}
   #pdfPreview .pdfbtns .btn{flex:1;padding:13px 10px}
 </style>
@@ -193,7 +195,7 @@
 <!-- pregled PDF-a pre slanja -->
 <div id="pdfPreview">
   <div class="pdfbar" id="pdfInfo"></div>
-  <iframe id="pdfFrame" title="Pregled PDF-a"></iframe>
+  <div class="pdfbody"><div class="pdfhint" id="pdfHint">PDF se otvorio u pregledaču. Proveri ga, pa se vrati i tapni <b>„Pošalji"</b>.<br><br>Ako se nije otvorio, tapni <b>„Otvori"</b>.</div></div>
   <div class="pdfbtns">
     <button class="btn ghost" type="button" id="pdfBackBtn">Nazad</button>
     <button class="btn ghost" type="button" id="pdfOpenBtn">Otvori</button>
@@ -478,15 +480,18 @@ $('#makeBtn').onclick=()=>{
   pendingSend={data,fname,blob,b64};
   if(pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
   pdfBlobUrl=URL.createObjectURL(blob);
-  $('#pdfFrame').src=pdfBlobUrl;
+  const w=window.open(pdfBlobUrl,'_blank');
+  if($('#pdfHint')) $('#pdfHint').innerHTML = w
+    ? 'PDF se otvorio u pregledaču. Proveri ga, pa se vrati i tapni <b>„Pošalji"</b>.'
+    : 'Tapni <b>„Otvori"</b> da vidiš PDF, pa se vrati i tapni <b>„Pošalji"</b>.';
   $('#pdfInfo').innerHTML=`Strane: <b>${pages}</b> &nbsp;·&nbsp; Fiskalni račun: `+
     (hasReceipt?'<b style="color:#7ee2b8">DA ✓</b>':'<b style="color:#ff9a8a">NE — vrati se i skeniraj/slikaj račun</b>');
   $('#pdfSendBtn').textContent = msClient() ? 'Pošalji knjigovodstvu' : 'Pošalji / Podeli';
   $('#pdfPreview').style.display='flex';
 };
-function closePreview(){ $('#pdfPreview').style.display='none'; $('#pdfFrame').src='about:blank'; if(pdfBlobUrl){URL.revokeObjectURL(pdfBlobUrl);pdfBlobUrl=null;} }
+function closePreview(){ $('#pdfPreview').style.display='none'; if(pdfBlobUrl){URL.revokeObjectURL(pdfBlobUrl);pdfBlobUrl=null;} }
 $('#pdfBackBtn').onclick=closePreview;
-$('#pdfOpenBtn').onclick=()=>{ if(pendingSend){ const u=URL.createObjectURL(pendingSend.blob); window.open(u,'_blank'); } };
+$('#pdfOpenBtn').onclick=()=>{ if(pdfBlobUrl) window.open(pdfBlobUrl,'_blank'); else if(pendingSend){ window.open(URL.createObjectURL(pendingSend.blob),'_blank'); } };
 $('#pdfSendBtn').onclick=async()=>{
   if(!pendingSend) return;
   const {data,fname,blob,b64}=pendingSend;
