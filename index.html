@@ -453,13 +453,29 @@ function buildPDF(data){
   F('normal',9);doc.setTextColor(110);const t=new Date();const p=n=>String(n).padStart(2,'0');
   doc.text('Datum izveštaja: '+p(t.getDate())+'.'+p(t.getMonth()+1)+'.'+t.getFullYear()+'.',L,y);
   doc.setDrawColor(150);doc.line(R-60,y,R,y);doc.text(potpis()||'',R-60,y+5);doc.setTextColor(20);
-  // CEO fiskalni račun (verbatim tekst sa Poreske)
+  // 2. STRANA — fiskalni račun. Prvo tekst sa Poreske; ako ga nema, rekonstruiši iz podataka.
   if(data.journal){
     doc.addPage(); let jy=18; F('bold',11); doc.setTextColor(20); doc.text('FISKALNI RAČUN',L,jy); jy+=7;
     doc.setFont('DejaVuSans','normal'); doc.setFontSize(7.5);
     const jl=data.journal.replace(/\r/g,'').split('\n');
     for(const raw of jl){ const wrapped=doc.splitTextToSize(raw===''?' ':raw, W);
       for(const wln of wrapped){ if(jy>288){doc.addPage();jy=18;} doc.text(wln,L,jy); jy+=3.5; } }
+  } else if(!receiptPhoto && (data.restoran||data.brojRacuna||data.iznos)){
+    // nema teksta sa Poreske i nema slike → sklopi račun iz učitanih podataka
+    doc.addPage(); let jy=18; F('bold',11); doc.setTextColor(20); doc.text('FISKALNI RAČUN (iz podataka SUF-a)',L,jy); jy+=9;
+    const row=(k,v)=>{ F('normal',10); doc.setTextColor(110); doc.text(k,L,jy); doc.setTextColor(20); doc.text(String(v||'—'),L+55,jy); jy+=6; };
+    row('Ugostitelj:',data.restoran); row('PIB ugostitelja:',data.pibProdavca);
+    row('Broj računa:',data.brojRacuna); row('Datum i vreme:',fmtDateHuman(data.datum));
+    row('Iznos (sa PDV):',fmtAmount(data.iznos)+' RSD'); jy+=3;
+    if(data.stavke && data.stavke.length){
+      F('bold',10); doc.text('Stavke',L,jy); jy+=6; F('normal',9);
+      data.stavke.forEach(it=>{ if(jy>285){doc.addPage();jy=18;}
+        const left=((it.quantity!=null?it.quantity+'× ':'')+(it.name||''));
+        doc.text(doc.splitTextToSize(left,W-30)[0],L,jy); doc.text(fmtAmount(it.total_price),R,jy,{align:'right'}); jy+=5; });
+    }
+    jy+=4; F('normal',8); doc.setTextColor(120);
+    doc.splitTextToSize('Napomena: ceo tekst fiskalnog računa nije bio dostupan sa portala Poreske uprave u trenutku izrade; podaci iznad su preuzeti sa istog portala.',W).forEach(t=>{doc.text(t,L,jy);jy+=4;});
+    doc.setTextColor(20);
   }
   if(receiptPhoto){ doc.addPage();F('bold',10);doc.text('PRILOG: SLIKA RAČUNA',L,20);
     try{const pr=doc.getImageProperties(receiptPhoto);let w=W,h=pr.height*(w/pr.width);if(h>240){h=240;w=pr.width*(h/pr.height);}doc.addImage(receiptPhoto,'JPEG',L,26,w,h);}catch(e){} }
@@ -476,7 +492,8 @@ $('#makeBtn').onclick=()=>{
   const blob=doc.output('blob');
   const b64=doc.output('datauristring').split(',')[1];
   const pages=doc.getNumberOfPages();
-  const hasReceipt=!!(data.journal||receiptPhoto);
+  const hasReceipt=!!(data.journal||receiptPhoto||data.restoran||data.brojRacuna||data.iznos);
+  const fullReceipt=!!(data.journal||receiptPhoto);
   pendingSend={data,fname,blob,b64};
   if(pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
   pdfBlobUrl=URL.createObjectURL(blob);
@@ -485,7 +502,7 @@ $('#makeBtn').onclick=()=>{
     ? 'PDF se otvorio u pregledaču. Proveri ga, pa se vrati i tapni <b>„Pošalji"</b>.'
     : 'Tapni <b>„Otvori"</b> da vidiš PDF, pa se vrati i tapni <b>„Pošalji"</b>.';
   $('#pdfInfo').innerHTML=`Strane: <b>${pages}</b> &nbsp;·&nbsp; Fiskalni račun: `+
-    (hasReceipt?'<b style="color:#7ee2b8">DA ✓</b>':'<b style="color:#ff9a8a">NE — vrati se i skeniraj/slikaj račun</b>');
+    (fullReceipt?'<b style="color:#7ee2b8">DA ✓</b>':(hasReceipt?'<b style="color:#ffd27e">iz podataka (bez punog teksta)</b>':'<b style="color:#ff9a8a">NE — vrati se i skeniraj/slikaj račun</b>'));
   $('#pdfSendBtn').textContent = msClient() ? 'Pošalji knjigovodstvu' : 'Pošalji / Podeli';
   $('#pdfPreview').style.display='flex';
 };
